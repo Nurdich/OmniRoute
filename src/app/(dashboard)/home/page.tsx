@@ -1,6 +1,8 @@
+import path from "path";
 import { redirect } from "next/navigation";
 import { getMachineId } from "@/shared/utils/machine";
 import { getSettings } from "@/lib/localDb";
+import { resolveDataDir } from "@/lib/dataPaths";
 import HomePageClient from "../dashboard/HomePageClient";
 import BootstrapBanner from "../dashboard/BootstrapBanner";
 import AutoRoutingBanner from "@/shared/components/AutoRoutingBanner";
@@ -14,9 +16,10 @@ export default async function HomePage() {
   }
   const machineId = await getMachineId();
   const isBootstrapped = process.env.OMNIROUTE_BOOTSTRAPPED === "true";
+  const serverEnvPath = path.join(resolveDataDir({}), "server.env");
   return (
     <>
-      {isBootstrapped && <BootstrapBanner />}
+      {isBootstrapped && <BootstrapBanner serverEnvPath={serverEnvPath} />}
       <AutoRoutingBanner />
       <HomePageClient machineId={machineId} />
     </>

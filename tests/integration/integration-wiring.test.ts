@@ -581,18 +581,17 @@ describe("Page Integration — provider test results privacy", () => {
   });
 });
 
-describe("Page Integration — legacy provider create route retirement", () => {
-  const legacyProviderNewSrc = readProjectFile(
+describe("Page Integration — provider onboarding wizard route", () => {
+  const providerNewSrc = readProjectFile(
     "src/app/(dashboard)/dashboard/providers/new/page.tsx"
   );
 
-  it("should redirect legacy /dashboard/providers/new to the canonical providers flow", () => {
+  it("should mount ProviderOnboardingWizard at /dashboard/providers/new", () => {
     assert.ok(
-      legacyProviderNewSrc,
+      providerNewSrc,
       "src/app/(dashboard)/dashboard/providers/new/page.tsx should exist"
     );
-    assert.match(legacyProviderNewSrc, /redirect\("\/dashboard\/providers"\)/);
-    assert.doesNotMatch(legacyProviderNewSrc, /authMethod:\s*"api_key"/);
-    assert.doesNotMatch(legacyProviderNewSrc, /displayName/);
+    assert.match(providerNewSrc, /ProviderOnboardingWizard/);
+    assert.doesNotMatch(providerNewSrc, /redirect\("\/dashboard\/providers"\)/);
   });
 });

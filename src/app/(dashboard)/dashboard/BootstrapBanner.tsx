@@ -3,21 +3,19 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 
+type BootstrapBannerProps = {
+  serverEnvPath: string;
+};
+
 /**
  * Shown when OmniRoute was started with auto-generated secrets (zero-config mode).
  * The banner is dismissable and persists only for the current session.
  */
-export default function BootstrapBanner() {
+export default function BootstrapBanner({ serverEnvPath }: BootstrapBannerProps) {
   const t = useTranslations("common");
   const [dismissed, setDismissed] = useState(false);
 
   if (dismissed) return null;
-
-  // Determine default data dir hint based on platform hint from user-agent
-  const dataDir =
-    typeof navigator !== "undefined" && navigator.platform?.startsWith("Win")
-      ? "%APPDATA%\\omniroute\\server.env"
-      : "~/.omniroute/server.env";
 
   return (
     <div
@@ -32,7 +30,7 @@ export default function BootstrapBanner() {
         <p className="mt-0.5 text-amber-800/80 dark:text-amber-200/80">
           OmniRoute auto-generated secure encryption keys on first launch. They are persisted to{" "}
           <code className="font-mono bg-amber-200/50 dark:bg-amber-500/20 px-1 rounded text-xs">
-            {dataDir}
+            {serverEnvPath}
           </code>
           . No action is required — your data is encrypted and safe. To use custom keys, add{" "}
           <code className="font-mono bg-amber-200/50 dark:bg-amber-500/20 px-1 rounded text-xs">

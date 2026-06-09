@@ -32,6 +32,21 @@ export function getLegacyDotDataDir() {
   return path.join(safeHomeDir(), `.${APP_NAME}`);
 }
 
+/** Portable install layout: `<exe-dir>/data` (Electron packaged default). */
+export function getPortableInstallDataDir(execPath: string) {
+  return path.join(path.dirname(path.resolve(execPath)), "data");
+}
+
+const DATA_DIR_MARKERS = ["storage.sqlite", "server.env", ".env", "db.json"] as const;
+
+export function hasOmnirouteDataMarkers(dir: string): boolean {
+  try {
+    return DATA_DIR_MARKERS.some((name) => fs.existsSync(path.join(dir, name)));
+  } catch {
+    return false;
+  }
+}
+
 export function getDefaultDataDir() {
   const homeDir = safeHomeDir();
   const legacyDir = getLegacyDotDataDir();

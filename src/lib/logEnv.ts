@@ -56,7 +56,12 @@ export function getAppLogToFile(): boolean {
 }
 
 export function getAppLogFilePath(): string {
-  return process.env.APP_LOG_FILE_PATH || DEFAULT_APP_LOG_PATH;
+  if (process.env.APP_LOG_FILE_PATH) return process.env.APP_LOG_FILE_PATH;
+  const dataDir = process.env.DATA_DIR?.trim();
+  if (dataDir) {
+    return path.join(path.resolve(dataDir), "logs", "application", "app.log");
+  }
+  return DEFAULT_APP_LOG_PATH;
 }
 
 export function getAppLogMaxFileSize(): number {

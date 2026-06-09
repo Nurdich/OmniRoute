@@ -59,6 +59,11 @@ const APP_PATH = app.getAppPath();
 const RESOURCES_PATH = !isDev ? process.resourcesPath : APP_PATH;
 const NEXT_SERVER_PATH = path.join(RESOURCES_PATH, "app");
 
+console.log("[Electron] isDev:", isDev, "app.isPackaged:", app.isPackaged);
+console.log("[Electron] APP_PATH:", APP_PATH);
+console.log("[Electron] RESOURCES_PATH:", RESOURCES_PATH);
+console.log("[Electron] NEXT_SERVER_PATH:", NEXT_SERVER_PATH);
+
 // ── State ──────────────────────────────────────────────────
 let mainWindow = null;
 let tray = null;
@@ -111,7 +116,7 @@ function resolveServerNodePath(env = process.env) {
     const normalized = path.normalize(trimmed);
     if (seen.has(normalized)) return; // already included
     if (!fs.existsSync(normalized)) {
-      console.debug("[Electron] NODE_PATH candidate not found (skipped):", normalized);
+      // Skip silently for expected missing paths in unpacked development builds
       return;
     }
     seen.add(normalized);
@@ -131,12 +136,9 @@ function resolveServerNodePath(env = process.env) {
   return entries.join(path.delimiter);
 }
 
-function resolveDataDir(overridePath, env = process.env) {
-  if (overridePath && overridePath.trim()) return path.resolve(overridePath);
+const DATA_DIR_MARKERS = ["storage.sqlite", "server.env", ".env", "db.json"];
 
-  const configured = env.DATA_DIR?.trim();
-  if (configured) return path.resolve(configured);
-
+function getLegacyUserDataDir(env = process.env) {
   if (process.platform === "win32") {
     const appData = env.APPDATA || path.join(require("os").homedir(), "AppData", "Roaming");
     return path.join(appData, "omniroute");
@@ -148,6 +150,35 @@ function resolveDataDir(overridePath, env = process.env) {
   return path.join(require("os").homedir(), ".omniroute");
 }
 
+function hasDataDirMarkers(dir) {
+  return DATA_DIR_MARKERS.some((name) => fs.existsSync(path.join(dir, name)));
+}
+
+/**
+ * Packaged Electron: keep config/DB/env beside the executable (portable).
+ * `electron:sync` only replaces resources/app — this data/ folder is never touched.
+ * Existing %APPDATA%/omniroute installs are preserved until portable data exists.
+ */
+function resolvePackagedDefaultDataDir(env = process.env) {
+  const portableDir = path.join(path.dirname(process.execPath), "data");
+  const legacyDir = getLegacyUserDataDir(env);
+
+  if (hasDataDirMarkers(portableDir)) return portableDir;
+  if (hasDataDirMarkers(legacyDir)) return legacyDir;
+  return portableDir;
+}
+
+function resolveDataDir(overridePath, env = process.env) {
+  if (overridePath && overridePath.trim()) return path.resolve(overridePath);
+
+  const configured = env.DATA_DIR?.trim();
+  if (configured) return path.resolve(configured);
+
+  if (!isDev) return resolvePackagedDefaultDataDir(env);
+
+  return getLegacyUserDataDir(env);
+}
+
 function getPreferredEnvFilePath(env = process.env) {
   const candidates = [];
 
@@ -156,12 +187,21 @@ function getPreferredEnvFilePath(env = process.env) {
   }
 
   candidates.push(path.join(resolveDataDir(null, env), ".env"));
-  candidates.push(path.join(process.cwd(), ".env"));
+  // Packaged app cwd is resources/app (wiped on sync) — only read project .env in dev.
+  if (isDev) {
+    candidates.push(path.join(process.cwd(), ".env"));
+  }
 
   return candidates.find((filePath) => fs.existsSync(filePath)) || null;
 }
 
 // ── Auto-Updater Configuration ──────────────────────────────
+// Temporarily disabled: GitHub release v3.8.15+ is missing latest.yml, causing 404 on every check.
+// Re-enable by setting OMNIROUTE_DISABLE_AUTO_UPDATE=false or flipping AUTO_UPDATE_DISABLED below.
+const AUTO_UPDATE_DISABLED =
+  process.env.OMNIROUTE_DISABLE_AUTO_UPDATE !== "false" &&
+  process.env.OMNIROUTE_DISABLE_AUTO_UPDATE !== "0";
+
 autoUpdater.autoDownload = false;
 autoUpdater.autoInstallOnAppQuit = true;
 autoUpdater.logger = console;
@@ -262,6 +302,16 @@ function setupAutoUpdater() {
 }
 
 async function checkForUpdates(silent = false) {
+  if (AUTO_UPDATE_DISABLED) {
+    console.log("[Electron] Auto-update temporarily disabled — skipping check");
+    if (!silent) {
+      sendToRenderer("update-status", {
+        status: "not-available",
+        message: "Auto-update temporarily disabled",
+      });
+    }
+    return;
+  }
   if (isDev) {
     console.log("[Electron] Dev mode — skipping auto-update");
     if (!silent) {
@@ -284,6 +334,9 @@ async function checkForUpdates(silent = false) {
 }
 
 async function downloadUpdate() {
+  if (AUTO_UPDATE_DISABLED) {
+    throw new Error("Auto-update temporarily disabled");
+  }
   await autoUpdater.downloadUpdate();
 }
 
@@ -557,6 +610,13 @@ function startNextServer() {
   const preferredEnvPath = getPreferredEnvFilePath(process.env);
   const preferredEnv = preferredEnvPath ? parseEnvFile(preferredEnvPath) : {};
   const dataDir = resolveDataDir(null, { ...preferredEnv, ...process.env });
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    // Ensure log directory exists for APP_LOG_FILE_PATH
+    fs.mkdirSync(path.join(dataDir, "logs", "application"), { recursive: true });
+  } catch (e) {
+    console.warn("[Electron] Could not create data/log directories:", dataDir, e.message);
+  }
   const serverEnvPath = path.join(dataDir, "server.env");
   const persisted = parseEnvFile(serverEnvPath);
   const serverEnv = { ...persisted, ...preferredEnv, ...process.env };
@@ -611,6 +671,7 @@ function startNextServer() {
 
   console.log("[Electron] Starting Next.js server on port", serverPort);
   console.log("[Electron] Using Node executable:", nodeExecutable);
+  console.log("[Electron] DATA_DIR:", dataDir);
   sendToRenderer("server-status", { status: "starting", port: serverPort });
 
   // Fix #10: Use pipe instead of inherit for logging & readiness detection
@@ -621,6 +682,8 @@ function startNextServer() {
     env: {
       ...serverEnv,
       DATA_DIR: dataDir,
+      // Disable file logging in Electron (console output is sufficient + avoids permission issues)
+      APP_LOG_TO_FILE: "false",
       PORT: String(serverPort),
       NODE_ENV: "production",
       ELECTRON_RUN_AS_NODE: "1",
@@ -753,6 +816,7 @@ function setupIpcHandlers() {
     platform: process.platform,
     isDev,
     port: serverPort,
+    autoUpdateDisabled: AUTO_UPDATE_DISABLED,
   }));
 
   ipcMain.handle("open-external", (_event, url) => {
@@ -929,7 +993,11 @@ app.whenReady().then(async () => {
   }
 
   setupIpcHandlers();
-  setupAutoUpdater();
+  if (!AUTO_UPDATE_DISABLED) {
+    setupAutoUpdater();
+  } else {
+    console.log("[Electron] Auto-update handlers skipped (temporarily disabled)");
+  }
 
   // If readiness timed out (e.g. very long first-launch migrations), don't leave the
   // window stuck on a hanging connection — keep polling and reload once it responds (#2460).
@@ -942,7 +1010,7 @@ app.whenReady().then(async () => {
   }
 
   // Check for updates after a short delay (don't block startup)
-  if (!isDev) {
+  if (!isDev && !AUTO_UPDATE_DISABLED) {
     setTimeout(() => {
       checkForUpdates(true);
     }, 3000);
